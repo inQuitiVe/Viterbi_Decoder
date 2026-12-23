@@ -19,6 +19,8 @@ ncprof.out
 *.log
 sim.log
 sim_waves.log
+build/
+*.vcd
 *.fsdb
 *.evcd
 *.wlf

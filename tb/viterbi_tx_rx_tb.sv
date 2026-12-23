@@ -37,6 +37,13 @@ module viterbi_tx_rx_tb();
 	 l <= l+1;
    end
 
+   // Corrupted symbols among the 256 scored bits. The symbol for message bit n
+   // passes the channel register one clock after bit n enters the encoder.
+   int scored_errors;
+   always @(posedge clk)
+      if (i >= 1 && i <= 256 && (|vtr.err_inj))
+         scored_errors <= scored_errors + 1;
+
    initial begin   
 	 #410500ns;//#410400;//
 	 forever @(posedge clk) begin
@@ -94,6 +101,7 @@ module viterbi_tx_rx_tb();
 		end
 	  $display("corrupted_bits = %d, OUT: good = %d, bad = %d",
 	    vtr.error_counter,good,bad);
+	  $display("scored_window_errors = %0d", scored_errors);
 	  disp = 1;
       $stop;
    end
