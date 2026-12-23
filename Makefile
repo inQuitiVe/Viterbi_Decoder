@@ -3,6 +3,7 @@
 #   make                 error-free channel only
 #   make sim TEST=2a6    one experiment (clean, 2a1-2a8, 2b1-2b8, 2c_bN, 2d_bN, 2e_bN)
 #   make -j8 check       all 41 experiments, compared with results/xcelium
+#   make long            long random messages, every bit checked (Icarus only)
 #   make -j8 summary     all 41 experiments, written to build/summary.csv
 #   make waves           error-free channel, dumps build/waves.vcd
 #   make lint            Verilator lint of the decoder
@@ -30,7 +31,7 @@ TEST    ?= clean
 chan     = channel/viterbi_tx_rx_$(firstword $(subst _b, ,$(1))).sv
 burst    = $(word 2,$(subst _b, ,$(1)))
 
-.PHONY: sim check summary waves lint synth clean
+.PHONY: sim check long summary waves lint synth clean
 .DELETE_ON_ERROR:
 .SECONDARY:
 
@@ -74,6 +75,11 @@ $(B)/%.ok: $(B)/%.log results/xcelium/%.txt
 
 check: $(TESTS:%=$(B)/%.ok)
 	@echo "$(words $(TESTS)) of $(words $(TESTS)) experiments match results/xcelium"
+
+long: | $(B)
+	iverilog -g2012 -o $(B)/long.vvp $(RTL) tb/encoder.sv tb/long_message_tb.sv
+	vvp -n $(B)/long.vvp > $(B)/long.log
+	@cat $(B)/long.log; grep -q '^PASS' $(B)/long.log
 
 summary: $(B)/summary.csv
 $(B)/summary.csv: $(TESTS:%=$(B)/%.log)

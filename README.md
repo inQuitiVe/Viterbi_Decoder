@@ -12,12 +12,15 @@ Needs [Icarus Verilog](https://github.com/steveicarus/iverilog) and `make`. Lint
 make                # error-free channel: 256 of 256 bits decoded
 make sim TEST=2a6   # one error-injection experiment
 make -j8 check      # all 41 experiments, compared with the recorded results
+make long           # 20 random 8192-bit messages, every bit checked
 make lint           # Verilator
 make synth          # Yosys, generic gates
 make waves          # writes build/waves.vcd
 ```
 
 `make check` compares every decoded bit with transcripts recorded in Cadence Xcelium 20.09 (`results/xcelium/`). All 41 experiments match in Icarus Verilog 13.0. `SIM=xrun` selects Xcelium; that path has not been re-run since the Makefile was rewritten.
+
+The course testbench scores 256 bits and never reaches the end of a 1024-bit block. `make long` covers those boundaries, where it exposed wrong bits caused by a missing trace-back warm-up. With the fix, all 163,840 bits decode correctly.
 
 Experiment names follow the course handout: `2a1`-`2a8` are evenly spaced errors, `2b1`-`2b8` are their random versions, and `2c_bN`, `2d_bN` and `2e_bN` are bursts of N symbols.
 
@@ -53,9 +56,9 @@ flowchart LR
 | 2 | C | B, D | A |
 | 3 | D | A, C | B |
 
-The two trace-back units take alternate blocks, so one of the two banks being read supplies the output in each phase. Trace-back produces bits in reverse order. The two display RAMs swap roles each phase and restore the original order. Latency is about four phases, or 4100 cycles.
+Trace-back needs two banks at once. One unit walks the newer block only to find the correct starting state, while the other walks the older block and emits its decoded bits. The two units then swap roles.
 
-**Known limitation.** Each trace-back starts from the state left by the previous block. The path settles within a few steps, so up to 3 of the last 6 bits of a 1024-bit block can be wrong even without channel errors. The experiments below score bits 0 to 255 and do not reach a block boundary.
+Trace-back produces bits in reverse order. The two display RAMs swap roles each phase and restore the original order. Latency is about four phases, or 4100 cycles.
 
 **Bounded path metrics.** Path metrics grow with every channel error, but only their differences matter. When all eight 8-bit metrics reach 128, the decoder subtracts 128 from each one.
 
@@ -63,7 +66,7 @@ On an error-free channel, the correct path never accumulates cost, so one of the
 
 ![Path metrics of the eight ACS units on an error-free channel](results/waveform_clean.png)
 
-**Synthesis.** Yosys maps the decoder logic to 224 flip-flops and 975 combinational cells (generic gates, with the six RAMs kept as macros).
+**Synthesis.** Yosys maps the decoder logic to 224 flip-flops and 970 combinational cells (generic gates, with the six RAMs kept as macros).
 
 ## Error-injection results
 
@@ -103,10 +106,10 @@ Spacing decides whether the decoder recovers. It corrects all five patterns belo
 ```
 rtl/       decoder
 channel/   one channel model per experiment
-tb/        encoder and self-checking testbench
+tb/        encoder and self-checking testbenches
 results/   summary table, waveform, Xcelium transcripts
 ```
 
 ## Origin
 
-This was the final project of UCSD ECE 111. The course supplied the encoder, the testbench, a skeleton of the decoder modules, the first channel model and the experiment plan. I completed the decoder modules, wrote the other channel models and ran the experiments. The course handouts are not included.
+This was the final project of UCSD ECE 111. The course supplied the encoder, the 256-bit testbench, a skeleton of the decoder modules, the first channel model and the experiment plan. I completed the decoder modules, wrote the other channel models and ran the experiments. The course handouts are not included.

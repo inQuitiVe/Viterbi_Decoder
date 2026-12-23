@@ -19,6 +19,8 @@ jobs:
         run: make -j"$(nproc)" check
       - name: Compare the summary table
         run: make summary && diff build/summary.csv results/summary.csv
+      - name: Decode long random messages
+        run: make long
       - name: Lint
         run: make lint
       - name: Synthesize

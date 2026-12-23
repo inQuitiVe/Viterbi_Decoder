@@ -15,13 +15,10 @@ module tbu
    logic   [2:0] pstate;
    logic   [2:0] nstate;
 
-   logic         selection_buf;
-
    // d_bit selects which memory bank's data to use for traceback
    wire d_bit = selection ? d_in_1[pstate] : d_in_0[pstate];
 
    always @(posedge clk) begin
-      selection_buf <= selection;
       wr_en         <= wr_en_reg;
       d_o           <= d_o_reg;
    end
@@ -29,8 +26,9 @@ module tbu
    always @(posedge clk, negedge rst) begin
       if (!rst)
          pstate <= 3'b0;
-      // exception: rst=enable=selection_buf=1, selection just dropped to 0 -> still update
-      else if (enable && (selection || (selection_buf && !selection)))
+      // selection=0: walk the newer block to find the state where the output block starts
+      // selection=1: walk the output block and emit decoded bits
+      else if (enable)
          pstate <= nstate;
    end
 
