@@ -2,7 +2,16 @@
 
 [![CI](https://github.com/inQuitiVe/Viterbi_Decoder/actions/workflows/ci.yml/badge.svg)](https://github.com/inQuitiVe/Viterbi_Decoder/actions/workflows/ci.yml)
 
-A decoder that recovers a message after a noisy channel flips some of its bits. It decodes one bit per clock cycle and, with evenly spaced bursts, corrects 3 flipped channel bits per burst.
+**Why it is needed.** A noisy channel flips bits, and in an uncoded message every flipped bit is a wrong bit. A convolutional code adds the redundancy to repair them by sending two bits for each message bit. The receiver then has to find the most likely message while a new symbol arrives every clock cycle. This decoder does that in hardware and delivers one decoded bit per cycle.
+
+**What I contributed.** I completed the decoder from a course skeleton. My first version passed the course test, which scores only 256 bits. I then wrote a test with longer messages, and it failed even without noise. The decoder recovers bits by walking backward through blocks of 1024 (*trace-back*), and each block started from a stale state, so its last bits could be wrong. Now the second trace-back unit first walks the newer block to find the right state:
+
+| Test | First version | Now |
+|---|---|---|
+| Course test, 256 bits, no channel errors | 0 wrong bits | 0 wrong bits |
+| My test, 20 messages of 8192 bits, no channel errors | 250 wrong bits, in all 20 messages | **0 wrong of 163,840 bits** |
+
+**What it corrects.** With one bit flipped in every 8th symbol, 30 symbols of the test window are corrupted and all 256 message bits are still correct. At the same average rate but at random positions, 25 corrupted symbols leave 3 wrong bits. In exchange, the channel carries two bits per message bit, and each decoded bit arrives 4104 cycles after it was sent.
 
 ## At a glance
 
@@ -11,7 +20,7 @@ A decoder that recovers a message after a noisy channel flips some of its bits. 
 | Code | Convolutional, 8 states, rate 1/2 (each message bit is sent as one 2-bit symbol) |
 | Throughput | 1 decoded bit per cycle |
 | Latency | 4104 cycles from message bit to decoded bit, encoder included |
-| Error tolerance | 3 flipped bits per burst, first failures at 4 (bursts 32 symbols apart) |
+| Error tolerance | Any 2 flipped bits isolated from other errors; also 3 when they hit the same bit of 3 symbols in a row (bursts 32 symbols apart) |
 | Logic | 224 flip-flops, 970 combinational cells (Yosys 0.72, generic gates) |
 | Memory | 34 Kbit in six RAMs |
 | Verification | 41 of 41 error-injection runs match Xcelium; 0 wrong of 163,840 random bits |
@@ -39,7 +48,7 @@ flowchart TB
 |---|---|---|
 | Architecture | Given by the course (see [Credits](#credits)) | |
 | Design | Completed the BMC, ACS, TBU and RAM modules and the top-level integration from a course skeleton | `rtl/` |
-| Debug | Found and fixed wrong bits at 1024-bit block boundaries, which the course testbench does not reach | `rtl/tbu.sv` |
+| Debug | Found and fixed the wrong bits at block boundaries, which the course testbench does not reach | `rtl/tbu.sv` |
 | Verification | Wrote 19 error-injection channels and a long-message test, and automated the regression | `channel/`, `tb/`, `Makefile` |
 | Synthesis | Made the RTL synthesizable in Yosys | `make synth` |
 
@@ -73,7 +82,7 @@ Trace-back reads decisions in the reverse of the order in which they were writte
 | What is tested | How | Result | Command |
 |---|---|---|---|
 | Error-free channel | 256 bits scored | 256 correct | `make` |
-| Error correction | 41 runs, every scored bit compared with Cadence Xcelium 20.09 transcripts | 41 of 41 match | `make check` |
+| Error injection | 41 runs, every scored bit compared with recordings of this decoder in Cadence Xcelium 20.09 | 41 of 41 match | `make check` |
 | Block boundaries | 20 random messages of 8192 bits, every bit checked | 0 wrong of 163,840 | `make long` |
 | Lint | Verilator `-Wall`, two warning types waived in the `Makefile` | Clean | `make lint` |
 | Synthesis | Yosys, RAMs kept as macros | Passes | `make synth` |
@@ -98,7 +107,7 @@ The testbench scores the first 256 bits of one fixed message. Both tables list w
 | Bit 1 flipped (`2d`) | 0 | 0 | 0 | **13** | 15 | 21 | 21 | 21 |
 | Both bits flipped (`2e`) | 0 | **18** | 26 | 21 | 28 | 28 | 41 | 42 |
 
-Any two valid encoder outputs differ in at least 6 bits (free distance 6), which guarantees correction of 2 flipped bits that are isolated from other errors. On these bursts the decoder corrects 3.
+Any two valid encoder outputs differ in at least 6 bits (free distance 6), which guarantees correction of 2 flipped bits that are isolated from other errors. In these sweeps it also corrects 3 flips of the same bit in consecutive symbols. This does not hold for 3 flips at arbitrary positions.
 
 **Even and random spacing.** The decoder corrects all five patterns below the burst limit when they are evenly spaced. Random spacing breaks four of the five with fewer corrupted symbols, because some errors land close together. Parentheses give the corrupted symbols in the scored window.
 
