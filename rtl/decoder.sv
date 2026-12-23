@@ -164,7 +164,9 @@ module decoder
 
 // ─── Write counter: counts 0..1023, resets on !rst or !enable ─────────────
    always @ (posedge clk, negedge rst) begin
-      if (!rst || !enable)
+      if (!rst)
+         wr_mem_counter <= 10'd0;
+      else if (!enable)
          wr_mem_counter <= 10'd0;
       else
          wr_mem_counter <= wr_mem_counter + 10'd1;
