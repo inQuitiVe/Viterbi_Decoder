@@ -1,34 +1,24 @@
 # Viterbi Decoder in SystemVerilog
 
-A noisy channel flips bits, and a convolutional code lets the receiver recover them. This project implements a Viterbi decoder for an 8-state, rate-1/2 code, where the encoder turns each message bit into one 2-bit symbol. It then measures how many consecutive errors the decoder can absorb before its output breaks.
+[![CI](https://github.com/inQuitiVe/Viterbi_Decoder/actions/workflows/ci.yml/badge.svg)](https://github.com/inQuitiVe/Viterbi_Decoder/actions/workflows/ci.yml)
 
-**Main result:** with evenly spaced bursts, the decoder corrects 3 flipped channel bits per burst. In every sweep, the first decoding errors appear at 4 flipped bits per burst, whether the flips hit one bit of 4 symbols or both bits of 2 symbols.
+A decoder that recovers a message after a noisy channel flips some of its bits. It decodes one bit per clock cycle and, with evenly spaced bursts, corrects 3 flipped channel bits per burst.
 
-## Quick start
+## At a glance
 
-Needs [Icarus Verilog](https://github.com/steveicarus/iverilog) and `make`. Lint and synthesis also need Verilator and Yosys.
-
-```bash
-make                # error-free channel: 256 of 256 bits decoded
-make sim TEST=2a6   # one error-injection experiment
-make -j8 check      # all 41 experiments, compared with the recorded results
-make long           # 20 random 8192-bit messages, every bit checked
-make lint           # Verilator
-make synth          # Yosys, generic gates
-make waves          # writes build/waves.vcd
-```
-
-`make check` compares every decoded bit with transcripts recorded in Cadence Xcelium 20.09 (`results/xcelium/`). All 41 experiments match in Icarus Verilog 13.0. `SIM=xrun` selects Xcelium; that path has not been re-run since the Makefile was rewritten.
-
-The course testbench scores 256 bits and never reaches the end of a 1024-bit block. `make long` covers those boundaries, where it exposed wrong bits caused by a missing trace-back warm-up. With the fix, all 163,840 bits decode correctly.
-
-Experiment names follow the course handout: `2a1`-`2a8` are evenly spaced errors, `2b1`-`2b8` are their random versions, and `2c_bN`, `2d_bN` and `2e_bN` are bursts of N symbols.
-
-## Architecture
+| | |
+|---|---|
+| Code | Convolutional, 8 states, rate 1/2 (each message bit is sent as one 2-bit symbol) |
+| Throughput | 1 decoded bit per cycle |
+| Latency | 4104 cycles from message bit to decoded bit, encoder included |
+| Error tolerance | 3 flipped bits per burst, first failures at 4 (bursts 32 symbols apart) |
+| Logic | 224 flip-flops, 970 combinational cells (Yosys 0.72, generic gates) |
+| Memory | 34 Kbit in six RAMs |
+| Verification | 41 of 41 error-injection runs match Xcelium; 0 wrong of 163,840 random bits |
 
 ```mermaid
 flowchart LR
-    enc["Encoder<br/>8 states, rate 1/2"] --> ch["Channel<br/>error injection"]
+    enc["Encoder"] --> ch["Channel<br/>error injection"]
     ch -->|"2 bits/cycle"| bmc
     subgraph decoder
         bmc["8x BMC<br/>branch metrics"] --> acs["8x ACS<br/>add-compare-select"]
@@ -39,15 +29,25 @@ flowchart LR
     dm --> out["Decoded bit"]
 ```
 
-| Block | File | Role |
-|---|---|---|
-| Branch metric (BMC) | `rtl/bmc0.sv` | Hamming distance between the received pair and each branch's expected pair |
-| Add-compare-select (ACS) | `rtl/ACS.sv` | Keeps the cheaper of the two paths entering each state |
-| Trace-back unit (TBU) | `rtl/tbu.sv` | Walks the stored decisions backward to recover the message |
-| Memories | `rtl/mem_8x1024.sv`, `rtl/mem_1x1024.sv` | Trellis decisions and decoded bits |
-| Top level | `rtl/decoder.sv` | Path metrics, bank rotation and output alignment |
+## What I did
 
-**Bank rotation.** The trellis is the graph of state transitions over time, and trace-back walks it from the newest decision to the oldest. Trace-back therefore reads decisions in the reverse of the order in which they were written, so it cannot share a bank with the incoming stream. Four trellis banks rotate every 1024 cycles, which lets the decoder accept a new symbol every cycle:
+| Stage | Work | Where |
+|---|---|---|
+| Architecture | Given by the course (see [Credits](#credits)) | |
+| Design | Completed the BMC, ACS, TBU and RAM modules and the top-level integration from a course skeleton | `rtl/` |
+| Debug | Found and fixed wrong bits at 1024-bit block boundaries, which the course testbench does not reach | `rtl/tbu.sv` |
+| Verification | Wrote 19 error-injection channels and a long-message test, and automated the regression | `channel/`, `tb/`, `Makefile` |
+| Synthesis | Made the RTL synthesizable in Yosys | `make synth` |
+
+## Architecture
+
+The decoder tracks the most likely path through the *trellis*, the graph of encoder state transitions over time.
+
+1. **BMC** computes how far each received symbol is from the symbol each transition would have sent.
+2. **ACS** adds that distance to the running cost of each path and keeps the cheaper of the two paths entering each state. It stores 8 decisions per cycle, one per state.
+3. **TBU** walks the stored decisions backward to recover the message bits.
+
+Trace-back reads decisions in the reverse of the order in which they were written, so it cannot share a bank with the incoming stream. Four trellis banks rotate every 1024 cycles, which lets the decoder accept a new symbol every cycle:
 
 | Phase | Write | Read | Idle |
 |---|---|---|---|
@@ -56,25 +56,37 @@ flowchart LR
 | 2 | C | B, D | A |
 | 3 | D | A, C | B |
 
-Trace-back needs two banks at once. One unit walks the newer block only to find the correct starting state, while the other walks the older block and emits its decoded bits. The two units then swap roles.
+## Design
 
-Trace-back produces bits in reverse order. The two display RAMs swap roles each phase and restore the original order. Latency is about four phases, or 4100 cycles.
+**Trace-back warm-up** (`rtl/tbu.sv`). A block can only be decoded from the correct ending state. One TBU walks the newer block to find that state, while the other walks the older block and emits its bits. The two then swap roles. Without the warm-up, up to 3 of the last 6 bits of a block were wrong even on an error-free channel.
 
-**Bounded path metrics.** Path metrics grow with every channel error, but only their differences matter. When all eight 8-bit metrics reach 128, the decoder subtracts 128 from each one.
+**Output reordering** (`rtl/decoder.sv`). Trace-back emits bits in reverse order. Two display RAMs swap roles each phase and restore the original order.
 
-On an error-free channel, the correct path never accumulates cost, so one of the eight path metrics is always 0:
+**Bounded path metrics** (`rtl/decoder.sv`). Path costs grow with every channel error, but only their differences matter. When all eight 8-bit costs reach 128, the decoder subtracts 128 from each one.
 
-![Path metrics of the eight ACS units on an error-free channel](results/waveform_clean.png)
+## Verification
 
-**Synthesis.** Yosys maps the decoder logic to 224 flip-flops and 970 combinational cells (generic gates, with the six RAMs kept as macros).
+| What is tested | How | Result | Command |
+|---|---|---|---|
+| Error-free channel | 256 bits scored | 256 correct | `make` |
+| Error correction | 41 runs, every scored bit compared with Cadence Xcelium 20.09 transcripts | 41 of 41 match | `make check` |
+| Block boundaries | 20 random messages of 8192 bits, every bit checked | 0 wrong of 163,840 | `make long` |
+| Lint | Verilator `-Wall`, two warning types waived in the `Makefile` | Clean | `make lint` |
+| Synthesis | Yosys, RAMs kept as macros | Passes | `make synth` |
 
-## Error-injection results
+CI runs every row on each pull request and each push to `main`. Results above were measured with Icarus Verilog 13.0, Verilator 5.054 and Yosys 0.72.
 
-Each channel file in `channel/` flips encoder output bits in a different pattern. The testbench scores the first 256 decoded bits of one fixed message. `results/summary.csv` holds all 41 results.
+**Not covered:** timing analysis, FPGA or ASIC implementation, and gate-level simulation. The `SIM=xrun` option has not been re-run since the Makefile was rewritten.
 
-### Burst length
+On an error-free channel, the correct path never accumulates cost, so one of the eight path costs is always 0:
 
-Bursts repeat every 32 symbols. The table lists wrong bits out of 256.
+![Path costs of the eight ACS units on an error-free channel](results/waveform_clean.png)
+
+## Results
+
+The testbench scores the first 256 bits of one fixed message. Both tables list wrong bits out of 256, and `results/summary.csv` holds all 41 runs.
+
+**Burst length.** Bursts repeat every 32 symbols. In every sweep, the first errors appear at 4 flipped bits per burst, whether the flips hit one bit of 4 symbols or both bits of 2 symbols.
 
 | Symbols per burst | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
@@ -82,11 +94,9 @@ Bursts repeat every 32 symbols. The table lists wrong bits out of 256.
 | Bit 1 flipped (`2d`) | 0 | 0 | 0 | **13** | 15 | 21 | 21 | 21 |
 | Both bits flipped (`2e`) | 0 | **18** | 26 | 21 | 28 | 28 | 41 | 42 |
 
-Any two valid encoder output sequences differ in at least 6 bits (free distance 6), which guarantees correction of any 2 flipped bits that are isolated from other errors. The decoder does better on these bursts: it corrects 3 flipped bits and starts to fail at 4.
+Any two valid encoder outputs differ in at least 6 bits (free distance 6), which guarantees correction of 2 flipped bits that are isolated from other errors. On these bursts the decoder corrects 3.
 
-### Even and random spacing
-
-Even and random patterns are designed for the same long-run error rate, 1 flipped bit in 16, but the random runs place fewer errors in the short scored window. The table lists wrong bits out of 256, with the corrupted symbols in that window in parentheses.
+**Even and random spacing.** The decoder corrects all five patterns below the burst limit when they are evenly spaced. Random spacing breaks four of the five with fewer corrupted symbols, because some errors land close together. Parentheses give the corrupted symbols in the scored window.
 
 | Pattern | Average spacing (symbols) | Even (`2a`) | Random (`2b`) |
 |---|---|---|---|
@@ -99,17 +109,28 @@ Even and random patterns are designed for the same long-run error rate, 1 flippe
 | Bit 1, 4 in a row | 32 | 13 (28) | 5 (12) |
 | Both bits, 2 in a row | 32 | 18 (14) | 6 (6) |
 
-Spacing decides whether the decoder recovers. It corrects all five patterns below the burst limit when they are evenly spaced. Random spacing breaks four of the five with fewer corrupted symbols, because some errors land close together.
+## Run it
 
-## Repository layout
+Needs [Icarus Verilog](https://github.com/steveicarus/iverilog) and `make`. Lint and synthesis also need Verilator and Yosys.
+
+```bash
+git clone https://github.com/inQuitiVe/Viterbi_Decoder.git
+cd Viterbi_Decoder
+make                # error-free channel
+make sim TEST=2a6   # one error-injection run
+make -j8 check      # all 41 runs
+make waves          # writes build/waves.vcd
+```
+
+Tests `2a1`-`2a8` space errors evenly and `2b1`-`2b8` are their random versions, both in the order of the table above. `2c_bN`, `2d_bN` and `2e_bN` inject bursts of N symbols.
 
 ```
 rtl/       decoder
-channel/   one channel model per experiment
+channel/   channel models, one per error pattern
 tb/        encoder and self-checking testbenches
 results/   summary table, waveform, Xcelium transcripts
 ```
 
-## Origin
+## Credits
 
-This was the final project of UCSD ECE 111. The course supplied the encoder, the 256-bit testbench, a skeleton of the decoder modules, the first channel model and the experiment plan. I completed the decoder modules, wrote the other channel models and ran the experiments. The course handouts are not included.
+Final project of UCSD ECE 111. The course supplied the architecture, the encoder, the 256-bit testbench, a skeleton of the decoder modules, an example channel and the experiment plan. The course handouts are not included.
