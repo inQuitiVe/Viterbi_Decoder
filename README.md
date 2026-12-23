@@ -6,7 +6,7 @@ A decoder that recovers a message after a noisy channel flips some of its bits. 
 
 ## At a glance
 
-| | |
+| Property | Value |
 |---|---|
 | Code | Convolutional, 8 states, rate 1/2 (each message bit is sent as one 2-bit symbol) |
 | Throughput | 1 decoded bit per cycle |
@@ -17,16 +17,20 @@ A decoder that recovers a message after a noisy channel flips some of its bits. 
 | Verification | 41 of 41 error-injection runs match Xcelium; 0 wrong of 163,840 random bits |
 
 ```mermaid
-flowchart LR
-    enc["Encoder"] --> ch["Channel<br/>error injection"]
-    ch -->|"2 bits/cycle"| bmc
-    subgraph decoder
+flowchart TB
+    subgraph link [Test channel]
+        direction LR
+        enc["Encoder"] --> ch["Error injection"]
+    end
+    subgraph decoder [Decoder]
+        direction LR
         bmc["8x BMC<br/>branch metrics"] --> acs["8x ACS<br/>add-compare-select"]
-        acs -->|"8 decisions/cycle"| tm["4x trellis RAM<br/>1024 x 8"]
+        acs --> tm["4x trellis RAM<br/>1024 x 8"]
         tm --> tbu["2x TBU<br/>trace-back"]
         tbu --> dm["2x display RAM<br/>1024 x 1"]
     end
-    dm --> out["Decoded bit"]
+    link -->|"2 bits per cycle"| decoder
+    decoder -->|"1 bit per cycle"| out["Decoded message"]
 ```
 
 ## What I did
