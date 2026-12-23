@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Icarus Verilog, Verilator and Yosys
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends iverilog verilator yosys yosys-abc
+      - name: Compare all 41 experiments with the recorded Xcelium runs
+        run: make -j"$(nproc)" check
+      - name: Compare the summary table
+        run: make summary && diff build/summary.csv results/summary.csv
+      - name: Lint
+        run: make lint
+      - name: Synthesize
+        run: make synth
