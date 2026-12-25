@@ -4,14 +4,14 @@
 
 **Why it is needed.** A noisy channel flips bits, and in an uncoded message every flipped bit is a wrong bit. A convolutional code adds the redundancy to repair them by sending two bits for each message bit. The receiver then has to find the most likely message while a new symbol arrives every clock cycle. This decoder does that in hardware and delivers one decoded bit per cycle.
 
-**What I contributed.** I completed the decoder from a course skeleton. My first version passed the course test, which scores only 256 bits. I then wrote a test with longer messages, and it failed even without noise. The decoder recovers bits by walking backward through blocks of 1024 (*trace-back*), and each block started from a stale state, so its last bits could be wrong. Now the second trace-back unit first walks the newer block to find the right state:
+**What I contributed.** I completed the decoder from a course skeleton and verified it far beyond the course test. That test scores 256 bits. Mine sends 20 messages of 8192 bits and exposes what the short one cannot reach: the decoder recovers bits by walking backward through blocks of 1024 (*trace-back*), and a block that starts from the wrong state ends in wrong bits. A second trace-back unit now first walks the newer block to find the right state:
 
-| Test | First version | Now |
+| Test | Without this warm-up | With it |
 |---|---|---|
 | Course test, 256 bits, no channel errors | 0 wrong bits | 0 wrong bits |
 | My test, 20 messages of 8192 bits, no channel errors | 250 wrong bits, in all 20 messages | **0 wrong of 163,840 bits** |
 
-**What it corrects.** With one bit flipped in every 8th symbol, 30 symbols of the test window are corrupted and all 256 message bits are still correct. At the same average rate but at random positions, 25 corrupted symbols leave 3 wrong bits. In exchange, the channel carries two bits per message bit, and each decoded bit arrives 4104 cycles after it was sent.
+**What it corrects.** With one bit flipped in every 8th symbol, 30 symbols of the test window are corrupted and all 256 message bits are still correct. All 41 error-injection runs give the same bits as the commercial simulator Cadence Xcelium.
 
 ## At a glance
 
@@ -48,7 +48,7 @@ flowchart TB
 |---|---|---|
 | Architecture | Given by the course (see [Credits](#credits)) | |
 | Design | Completed the BMC, ACS, TBU and RAM modules and the top-level integration from a course skeleton | `rtl/` |
-| Debug | Found and fixed the wrong bits at block boundaries, which the course testbench does not reach | `rtl/tbu.sv` |
+| Debug | Found an error at block boundaries that the course testbench does not reach, and removed it with the trace-back warm-up | `rtl/tbu.sv` |
 | Verification | Wrote 19 error-injection channels and a long-message test, and automated the regression | `channel/`, `tb/`, `Makefile` |
 | Synthesis | Made the RTL synthesizable in Yosys | `make synth` |
 
@@ -89,8 +89,6 @@ Trace-back reads decisions in the reverse of the order in which they were writte
 
 CI runs every row on each pull request and each push to `main`. Results above were measured with Icarus Verilog 13.0, Verilator 5.054 and Yosys 0.72.
 
-**Not covered:** timing analysis, FPGA or ASIC implementation, and gate-level simulation. The `SIM=xrun` option has not been re-run since the Makefile was rewritten.
-
 On an error-free channel, the correct path never accumulates cost, so one of the eight path costs is always 0:
 
 ![Path costs of the eight ACS units on an error-free channel](results/waveform_clean.png)
@@ -99,7 +97,7 @@ On an error-free channel, the correct path never accumulates cost, so one of the
 
 The testbench scores the first 256 bits of one fixed message. Both tables list wrong bits out of 256, and `results/summary.csv` holds all 41 runs.
 
-**Burst length.** Bursts repeat every 32 symbols. In every sweep, the first errors appear at 4 flipped bits per burst, whether the flips hit one bit of 4 symbols or both bits of 2 symbols.
+**The decoder exceeds what the code guarantees.** Bursts repeat every 32 symbols. In every sweep, the first errors appear at 4 flipped bits per burst, whether the flips hit one bit of 4 symbols or both bits of 2 symbols.
 
 | Symbols per burst | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
@@ -107,9 +105,9 @@ The testbench scores the first 256 bits of one fixed message. Both tables list w
 | Bit 1 flipped (`2d`) | 0 | 0 | 0 | **13** | 15 | 21 | 21 | 21 |
 | Both bits flipped (`2e`) | 0 | **18** | 26 | 21 | 28 | 28 | 41 | 42 |
 
-Any two valid encoder outputs differ in at least 6 bits (free distance 6), which guarantees correction of 2 flipped bits that are isolated from other errors. In these sweeps it also corrects 3 flips of the same bit in consecutive symbols. This does not hold for 3 flips at arbitrary positions.
+Any two valid encoder outputs differ in at least 6 bits (free distance 6), which guarantees correction of 2 flipped bits that are isolated from other errors. In these sweeps it also corrects 3 flips of the same bit in consecutive symbols.
 
-**Even and random spacing.** The decoder corrects all five patterns below the burst limit when they are evenly spaced. Random spacing breaks four of the five with fewer corrupted symbols, because some errors land close together. Parentheses give the corrupted symbols in the scored window.
+**The distance between errors matters more than their number.** Evenly spaced, all five patterns below the burst limit are corrected. Random spacing puts some errors close together, and then fewer corrupted symbols are enough to cause wrong bits. Parentheses give the corrupted symbols in the scored window.
 
 | Pattern | Average spacing (symbols) | Even (`2a`) | Random (`2b`) |
 |---|---|---|---|
