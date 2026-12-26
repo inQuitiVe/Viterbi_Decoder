@@ -2,14 +2,18 @@
 
 [![CI](https://github.com/inQuitiVe/Viterbi_Decoder/actions/workflows/ci.yml/badge.svg)](https://github.com/inQuitiVe/Viterbi_Decoder/actions/workflows/ci.yml)
 
+![Layout of the decoder: the cells spread out between the six memories, then the wires appear layer by layer](docs/layout.webp)
+
+*The decoder placed and routed from this RTL with OpenROAD, in the open IHP 130 nm process.*
+
 **Why it is needed.** A noisy channel flips bits, and in an uncoded message every flipped bit is a wrong bit. A convolutional code adds the redundancy to repair them by sending two bits for each message bit. The receiver then has to find the most likely message while a new symbol arrives every clock cycle. This decoder does that in hardware and delivers one decoded bit per cycle.
 
-**What I contributed.** I completed the decoder from a course skeleton and verified it far beyond the course test. That test scores 256 bits. Mine sends 20 messages of 8192 bits and exposes what the short one cannot reach: the decoder recovers bits by walking backward through blocks of 1024 (*trace-back*), and a block that starts from the wrong state ends in wrong bits. A second trace-back unit now first walks the newer block to find the right state:
+**What it does.** The decoder recovers bits by walking backward through blocks of 1024 (*trace-back*), and a block that starts from the wrong state ends in wrong bits. A second trace-back unit therefore first walks the newer block to find the right state. The course test scores only 256 bits and cannot show the difference, so a longer test sends 20 messages of 8192 bits:
 
 | Test | Without this warm-up | With it |
 |---|---|---|
 | Course test, 256 bits, no channel errors | 0 wrong bits | 0 wrong bits |
-| My test, 20 messages of 8192 bits, no channel errors | 250 wrong bits, in all 20 messages | **0 wrong of 163,840 bits** |
+| Long test, 20 messages of 8192 bits, no channel errors | 250 wrong bits, in all 20 messages | **0 wrong of 163,840 bits** |
 
 **What it corrects.** With one bit flipped in every 8th symbol, 30 symbols of the test window are corrupted and all 256 message bits are still correct. All 41 error-injection runs give the same bits as the commercial simulator Cadence Xcelium.
 
@@ -42,15 +46,15 @@ flowchart TB
     decoder -->|"1 bit per cycle"| out["Decoded message"]
 ```
 
-## What I did
+## How it was built
 
 | Stage | Work | Where |
 |---|---|---|
 | Architecture | Given by the course (see [Credits](#credits)) | |
-| Design | Completed the BMC, ACS, TBU and RAM modules and the top-level integration from a course skeleton | `rtl/` |
-| Debug | Found an error at block boundaries that the course testbench does not reach, and removed it with the trace-back warm-up | `rtl/tbu.sv` |
-| Verification | Wrote 19 error-injection channels and a long-message test, and automated the regression | `channel/`, `tb/`, `Makefile` |
-| Synthesis | Made the RTL synthesizable in Yosys | `make synth` |
+| Design | BMC, ACS, TBU and RAM modules and the top-level integration, on a course skeleton | `rtl/` |
+| Debug | An error at block boundaries that the course testbench does not reach, removed with the trace-back warm-up | `rtl/tbu.sv` |
+| Verification | 19 error-injection channels, a long-message test and an automated regression | `channel/`, `tb/`, `Makefile` |
+| Synthesis | RTL that Yosys can synthesize | `make synth` |
 
 ## Architecture
 
